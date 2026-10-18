@@ -27,6 +27,7 @@ function App() {
 
   const abortControllerRef = useRef(null);
   const toastTimeoutRef = useRef(null);
+  const chatSaveTimeoutRef = useRef(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY_SIDEBAR, String(sidebarOpen));
@@ -34,6 +35,36 @@ function App() {
 
   const handleLogin = useCallback((user) => { setCurrentUser(user); localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user)); }, []);
   const handleLogout = useCallback(() => { abortControllerRef.current?.abort(); localStorage.removeItem(STORAGE_KEY_USER); setCurrentUser(null); setChatHistory([]); setActiveChatId(null); setIsLoading(false); }, []);
+
+  // Restore this user's previous conversations after a refresh or a new login.
+  useEffect(() => {
+    if (!currentUser?.token) return;
+    let cancelled = false;
+
+    fetch(`${API_BASE_URL}/api/chats`, {
+      headers: { Authorization: `Bearer ${currentUser.token}` }
+    })
+      .then(async (response) => {
+        if (response.status === 401) {
+          handleLogout();
+          return null;
+        }
+        if (!response.ok) throw new Error('Unable to load conversations');
+        return response.json();
+      })
+      .then((chats) => {
+        if (cancelled || !Array.isArray(chats)) return;
+        setChatHistory(chats.map((chat) => ({
+          id: chat.chatId,
+          title: chat.title,
+          messages: chat.messages || [],
+          timestamp: chat.updatedAt || chat.createdAt
+        })));
+      })
+      .catch((error) => console.error('Failed to restore conversations:', error));
+
+    return () => { cancelled = true; };
+  }, [currentUser, handleLogout]);
 
   const showToast = useCallback((msg) => {
     setToastText(msg);
@@ -43,6 +74,29 @@ function App() {
       setToastShow(false);
     }, 2600);
   }, []);
+
+  const syncChatToDatabase = useCallback((chat) => {
+    if (!currentUser?.token) return;
+    fetch(`${API_BASE_URL}/api/chats`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${currentUser.token}`
+      },
+      body: JSON.stringify({ chatId: chat.id, title: chat.title, messages: chat.messages })
+    }).catch((error) => console.error('Failed to save conversation:', error));
+  }, [currentUser]);
+
+  // Debounce saves while an answer streams; this preserves chats on refresh
+  // without sending a database update for every streamed word.
+  useEffect(() => {
+    if (!currentUser?.token || chatHistory.length === 0) return;
+    clearTimeout(chatSaveTimeoutRef.current);
+    chatSaveTimeoutRef.current = setTimeout(() => {
+      chatHistory.forEach(syncChatToDatabase);
+    }, 500);
+    return () => clearTimeout(chatSaveTimeoutRef.current);
+  }, [chatHistory, currentUser, syncChatToDatabase]);
 
   const activeChat = chatHistory.find(c => c.id === activeChatId);
   const currentMessages = activeChat ? activeChat.messages : [];
@@ -279,8 +333,14 @@ function App() {
     if (activeChatId === chatId) {
       setActiveChatId(null);
     }
+    if (currentUser?.token) {
+      fetch(`${API_BASE_URL}/api/chats/${chatId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${currentUser.token}` }
+      }).catch((error) => console.error('Failed to delete conversation:', error));
+    }
     showToast('Conversation deleted');
-  }, [activeChatId, showToast]);
+  }, [activeChatId, currentUser, showToast]);
 
 
   const selectModel = useCallback((modelName) => {

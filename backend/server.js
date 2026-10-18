@@ -19,12 +19,30 @@ app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 
 // MongoDB Connection
+let databaseReady = false;
+let databaseError = null;
+
 if (process.env.MONGODB_URI) {
   mongoose.connect(process.env.MONGODB_URI)
-    .then(() => console.log('Successfully connected to MongoDB Atlas.'))
-    .catch((err) => console.error('MongoDB connection error:', err));
+    .then(() => {
+      databaseReady = true;
+      console.log('Successfully connected to MongoDB Atlas.');
+    })
+    .catch((err) => {
+      databaseError = err;
+      console.error('MongoDB connection error:', err);
+    });
 } else {
   console.warn('MONGODB_URI not found in environment variables.');
+}
+
+function requireDatabase(req, res, next) {
+  if (databaseReady) return next();
+  return res.status(503).json({
+    error: databaseError
+      ? 'Database connection is unavailable. Please try again shortly.'
+      : 'Database is not configured. Please add MONGODB_URI to the server environment.'
+  });
 }
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
@@ -111,13 +129,17 @@ async function sendMessageStreamWithRetry(chat, message, maxRetries = 2) {
 
 // ── Health Check ───────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'Neura AI Service is operational.' });
+  res.status(databaseReady ? 200 : 503).json({
+    status: databaseReady ? 'ok' : 'degraded',
+    database: databaseReady ? 'connected' : 'unavailable',
+    message: databaseReady ? 'Neura AI Service is operational.' : 'Database connection is unavailable.'
+  });
 });
 
 // ── Authentication Endpoints ───────────────────────────────────────
 
 // 1. Signup
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/signup', requireDatabase, async (req, res) => {
   try {
     const { name, email, password } = req.body;
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -164,7 +186,7 @@ app.post('/api/auth/signup', async (req, res) => {
 });
 
 // 2. Login
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', requireDatabase, async (req, res) => {
   try {
     const { email, password } = req.body;
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -203,7 +225,7 @@ app.post('/api/auth/login', async (req, res) => {
 // ── User Private Chat Persistence Endpoints ────────────────────────
 
 // Fetch all chats for logged in user
-app.get('/api/chats', authMiddleware, async (req, res) => {
+app.get('/api/chats', requireDatabase, authMiddleware, async (req, res) => {
   try {
     const chats = await Chat.find({ user: req.user.userId }).sort({ updatedAt: -1 });
     res.json(chats);
@@ -214,7 +236,7 @@ app.get('/api/chats', authMiddleware, async (req, res) => {
 });
 
 // Save or Update a chat for logged in user
-app.post('/api/chats', authMiddleware, async (req, res) => {
+app.post('/api/chats', requireDatabase, authMiddleware, async (req, res) => {
   try {
     const { chatId, title, messages } = req.body;
 
@@ -246,7 +268,7 @@ app.post('/api/chats', authMiddleware, async (req, res) => {
 });
 
 // Delete a chat for logged in user
-app.delete('/api/chats/:chatId', authMiddleware, async (req, res) => {
+app.delete('/api/chats/:chatId', requireDatabase, authMiddleware, async (req, res) => {
   try {
     await Chat.deleteOne({ chatId: req.params.chatId, user: req.user.userId });
     chatSessions.delete(req.params.chatId);
