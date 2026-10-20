@@ -281,43 +281,49 @@ app.delete('/api/chats/:chatId', requireDatabase, authMiddleware, async (req, re
 
 // ── AI Chat Endpoints ─────────────────────────────────────────────
 
+const NEURA_MODEL_URL = process.env.NEURA_MODEL_URL || 'http://127.0.0.1:8000';
+
+async function generateWithLocalModel(message) {
+  const response = await fetch(`${NEURA_MODEL_URL}/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message,
+      max_new_tokens: 100,
+      temperature: 0.8,
+      top_k: 40,
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.detail || `Local model returned HTTP ${response.status}`);
+  }
+
+  return data.reply;
+}
+
 app.post('/api/chat', async (req, res) => {
   try {
     const { message = '', sessionId = 'default', attachments = [] } = req.body;
 
-    if (!message.trim() && !attachments.length) {
-      return res.status(400).json({ error: 'Message or attachment is required' });
+    if (!message.trim()) {
+      return res.status(400).json({ error: 'Message is required' });
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({
-        error: 'API key not configured',
-        reply: 'Gemini API key is not configured in backend/.env file.'
+    if (attachments.length > 0) {
+      return res.status(400).json({
+        error: 'Attachments are not supported by the local model yet.',
       });
     }
 
-    if (!chatSessions.has(sessionId)) {
-      const chat = model.startChat({
-        history: SESSION_HISTORY_SEED,
-        generationConfig: {
-          maxOutputTokens: 2048,
-          temperature: 0.7,
-        },
-      });
-      chatSessions.set(sessionId, chat);
-    }
-
-    const chat = chatSessions.get(sessionId);
-    const result = await sendMessageWithRetry(chat, createMessageParts(message, attachments));
-    const response = await result.response;
-    const reply = response.text();
-
-    res.json({ reply, sessionId });
+    const reply = await generateWithLocalModel(message);
+    return res.json({ reply, sessionId });
   } catch (error) {
-    console.error('Chat error:', error);
-    res.status(500).json({
-      error: 'Failed to generate AI response',
-      reply: 'The AI service encountered an error. Please try sending your message again.'
+    console.error('Local chat error:', error.message);
+    return res.status(502).json({
+      error: 'Failed to generate a response from the local Neura AI model.',
     });
   }
 });
@@ -326,46 +332,37 @@ app.post('/api/chat/stream', async (req, res) => {
   try {
     const { message = '', sessionId = 'default', attachments = [] } = req.body;
 
-    if (!message.trim() && !attachments.length) {
-      return res.status(400).json({ error: 'Message or attachment is required' });
+    if (!message.trim()) {
+      return res.status(400).json({ error: 'Message is required' });
     }
 
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-
-    if (!process.env.GEMINI_API_KEY) {
-      res.write(`data: ${JSON.stringify({ chunk: 'Gemini API key is not configured in backend/.env file.', done: true })}\n\n`);
-      return res.end();
-    }
-
-    if (!chatSessions.has(sessionId)) {
-      const chat = model.startChat({
-        history: SESSION_HISTORY_SEED,
-        generationConfig: {
-          maxOutputTokens: 2048,
-          temperature: 0.7,
-        },
+    if (attachments.length > 0) {
+      return res.status(400).json({
+        error: 'Attachments are not supported by the local model yet.',
       });
-      chatSessions.set(sessionId, chat);
     }
 
-    const chat = chatSessions.get(sessionId);
-    const result = await sendMessageStreamWithRetry(chat, createMessageParts(message, attachments));
+    const reply = await generateWithLocalModel(message);
 
-    for await (const chunk of result.stream) {
-      const chunkText = chunk.text();
-      if (chunkText) {
-        res.write(`data: ${JSON.stringify({ chunk: chunkText, done: false })}\n\n`);
-      }
-    }
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
 
-    res.write(`data: ${JSON.stringify({ chunk: '', done: true })}\n\n`);
-    res.end();
+    res.write(`data: ${JSON.stringify({ chunk: reply, done: false })}\n\n`);
+    res.write(`data: ${JSON.stringify({ chunk: '', done: true, sessionId })}\n\n`);
+    return res.end();
   } catch (error) {
-    console.error('Stream error:', error);
-    res.write(`data: ${JSON.stringify({ chunk: 'The AI service encountered a temporary error. Please try again.', done: true })}\n\n`);
-    res.end();
+    console.error('Local stream error:', error.message);
+
+    if (!res.headersSent) {
+      return res.status(502).json({
+        error: 'Failed to generate a response from the local Neura AI model.',
+      });
+    }
+
+    res.write(`data: ${JSON.stringify({ chunk: 'Local model generation failed.', done: true })}\n\n`);
+    return res.end();
   }
 });
 

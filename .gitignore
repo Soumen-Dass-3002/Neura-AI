@@ -2,3 +2,9 @@ node_modules/
 .env
 dist/
 .DS_Store
+
+# Local PyTorch inference artifacts (download or export separately)
+model-service/.venv/
+model-service/__pycache__/
+model-service/models/*.pt
+model-service/*.zip
