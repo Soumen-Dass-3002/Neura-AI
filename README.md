@@ -9,20 +9,13 @@ A beautiful, animated AI chatbot built with **React**, **Plain CSS**, and **Goog
 ### 1. Get your Gemini API Key (FREE)
 Go to [Google AI Studio](https://aistudio.google.com/apikey) and create a key.
 
-### 2. Configure Backend
-```bash
-cd backend
-# Edit .env and add your API key
-GEMINI_API_KEY=your_key_here
-```
-
-### 3. Start Backend
+### 2. Start Backend
 ```bash
 cd backend
 npm run dev
 ```
 
-### 4. Start Frontend (new terminal)
+### 3. Start Frontend (new terminal)
 ```bash
 cd frontend
 npm run dev
