@@ -1,3 +1,4 @@
+import { API_BASE_URL, readApiJson } from './api';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
@@ -7,10 +8,6 @@ import AuthPage from './components/AuthPage';
 const STORAGE_KEY_USER = 'neura_user_v1';
 const STORAGE_KEY_SIDEBAR = 'neura_sidebar_open_v1';
 
-// Keep API calls same-origin by default. Vite proxies them locally and Vercel
-// rewrites them in production, so local development does not accidentally use
-// the production database.
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(STORAGE_KEY_SIDEBAR) === 'true');
@@ -50,7 +47,7 @@ function App() {
           return null;
         }
         if (!response.ok) throw new Error('Unable to load conversations');
-        return response.json();
+        return readApiJson(response);
       })
       .then((chats) => {
         if (cancelled || !Array.isArray(chats)) return;

@@ -1,8 +1,8 @@
+import { API_BASE_URL, readApiJson } from '../api';
 import NeuraLogo from './NeuraLogo';
 import React, { useState } from 'react';
 import './AuthPage.css';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 export default function AuthPage({ onLogin }) {
   const [mode, setMode] = useState('login');
@@ -27,7 +27,7 @@ export default function AuthPage({ onLogin }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mode === 'signup' ? form : { email: form.email, password: form.password })
       });
-      const data = await response.json();
+      const data = await readApiJson(response);
       if (!response.ok) throw new Error(data.error || 'Unable to continue.');
       onLogin({ ...data.user, token: data.token });
     } catch (requestError) {
