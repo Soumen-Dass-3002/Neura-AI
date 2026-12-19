@@ -2,11 +2,8 @@ import NeuraLogo from './NeuraLogo';
 import React, { useState } from 'react';
 import './Sidebar.css';
 
-function Sidebar({ isOpen, onToggle, chatHistory, activeChat, onNewChat, onSelectChat, onDeleteChat, currentUser, onLogout }) {
+function Sidebar({ isOpen, onToggle, chatHistory, activeChat, onNewChat, onSelectChat, onDeleteChat, storageError }) {
   const [searchTerm, setSearchTerm] = useState('');
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [panel, setPanel] = useState(null);
-
   const filteredHistory = chatHistory.filter(chat =>
     chat.title.toLowerCase().includes(searchTerm.toLowerCase())
   );
@@ -87,26 +84,12 @@ function Sidebar({ isOpen, onToggle, chatHistory, activeChat, onNewChat, onSelec
           )}
         </div>
 
-        {accountMenuOpen && <div className="account-menu-backdrop" onClick={() => { setAccountMenuOpen(false); setPanel(null); }} />}
         <div className="sidebar-footer">
-          <div className="user-profile-bar" onClick={() => setAccountMenuOpen(!accountMenuOpen)} role="button" tabIndex={0} aria-expanded={accountMenuOpen}>
-            <div className="user-avatar">
-              {(currentUser.name || 'U').slice(0, 1).toUpperCase()}
-            </div>
-            <div className="user-info">
-              <div className="user-name">{currentUser.name || 'User'}</div>
-              <div className="user-plan">{currentUser.email || 'Account'}</div>
-            </div>
-            {accountMenuOpen && <div className="account-popup-menu" onClick={e => e.stopPropagation()}>
-              {panel === 'account' ? <div className="account-detail"><strong>Account</strong><span>{currentUser.name}</span><span>{currentUser.email}</span></div> : <>
-                <button className="account-menu-item" onClick={() => setPanel('account')}>Account</button>
-                <button className="account-menu-item signout" onClick={onLogout}>Sign out</button>
-              </>}
-              {panel && <button className="account-menu-item" onClick={() => setPanel(null)}>Back</button>}
-            </div>}
+          <div className="guest-note">
+            <strong>{storageError ? 'Storage unavailable' : 'Saved in this browser'}</strong>
+            <span>Anyone using this browser profile can read these chats. Clearing site data removes them.</span>
           </div>
         </div>
-
       </aside>
     </>
   );

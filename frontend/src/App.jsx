@@ -1,67 +1,40 @@
-import { API_BASE_URL, readApiJson } from './api';
+import ModelPicker from './components/ModelPicker';
+import { API_BASE_URL } from './api';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
 import InputBar from './components/InputBar';
-import AuthPage from './components/AuthPage';
+import { loadChats, saveChat, removeChat } from './guestHistory';
 
-const STORAGE_KEY_USER = 'neura_user_v1';
-const STORAGE_KEY_SIDEBAR = 'neura_sidebar_open_v1';
-
+function preference(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
 
 function App() {
-  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(STORAGE_KEY_SIDEBAR) === 'true');
+  const [newChatId, setNewChatId] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem('neura_mode') || 'easy');
+  const [selectedModel, setSelectedModel] = useState(() => preference('neura_mode', 'easy'));
   const [toastText, setToastText] = useState('');
   const [toastShow, setToastShow] = useState(false);
   const [editingText, setEditingText] = useState('');
-  const [currentUser, setCurrentUser] = useState(() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null'); } catch { return null; } });
-
+  const [storageError, setStorageError] = useState(false);
   const [chatHistory, setChatHistory] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
 
   const abortControllerRef = useRef(null);
   const toastTimeoutRef = useRef(null);
-  const chatSaveTimeoutRef = useRef(null);
+  const saved = useRef(new Map());
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_SIDEBAR, String(sidebarOpen));
-  }, [sidebarOpen]);
-
-  const handleLogin = useCallback((user) => { setCurrentUser(user); localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user)); }, []);
-  const handleLogout = useCallback(() => { abortControllerRef.current?.abort(); localStorage.removeItem(STORAGE_KEY_USER); setCurrentUser(null); setChatHistory([]); setActiveChatId(null); setIsLoading(false); }, []);
-
-  // Restore this user's previous conversations after a refresh or a new login.
-  useEffect(() => {
-    if (!currentUser?.token) return;
     let cancelled = false;
-
-    fetch(`${API_BASE_URL}/api/chats`, {
-      headers: { Authorization: `Bearer ${currentUser.token}` }
-    })
-      .then(async (response) => {
-        if (cancelled) return null;
-        if (response.status === 401) {
-          handleLogout();
-          return null;
-        }
-        if (!response.ok) throw new Error('Unable to load conversations');
-        return readApiJson(response);
-      })
-      .then((chats) => {
-        if (cancelled || !Array.isArray(chats)) return;
-        setChatHistory(prev => [...prev, ...chats.filter(chat => !prev.some(c => c.id === chat.chatId)).map((chat) => ({
-          id: chat.chatId,
-          title: chat.title,
-          messages: chat.messages || [],
-          timestamp: chat.updatedAt || chat.createdAt
-        }))]);
-      })
-      .catch((error) => console.error('Failed to restore conversations:', error));
-
+    loadChats().then(rows => {
+      if (cancelled) return;
+      setChatHistory(prev => [...prev, ...rows.filter(row => !prev.some(c => c.id === row.id))]
+        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)));
+    }).catch(() => setStorageError(true));
     return () => { cancelled = true; };
-  }, [currentUser, handleLogout]);
+  }, []);
 
   const showToast = useCallback((msg) => {
     setToastText(msg);
@@ -72,33 +45,17 @@ function App() {
     }, 2600);
   }, []);
 
-  const syncChatToDatabase = useCallback((chat) => {
-    if (!currentUser?.token) return;
-    fetch(`${API_BASE_URL}/api/chats`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${currentUser.token}`
-      },
-      body: JSON.stringify({ chatId: chat.id, title: chat.title, messages: chat.messages })
-    }).then(response => {
-      if (!response.ok) showToast('Conversation could not be saved');
-    }).catch(() => showToast('Conversation could not be saved'));
-  }, [currentUser, showToast]);
-
-  // Debounce saves while an answer streams; this preserves chats on refresh
-  // without sending a database update for every streamed word.
+  // Save immediately on send, then once more when the answer completes.
   useEffect(() => {
-    if (!currentUser?.token || chatHistory.length === 0) return;
-    clearTimeout(chatSaveTimeoutRef.current);
-    chatSaveTimeoutRef.current = setTimeout(() => {
-      const ready = chatHistory.filter(chat => chat.dirty && !chat.messages.some(m => m.isStreaming));
-      if (!ready.length) return;
-      ready.forEach(syncChatToDatabase);
-      setChatHistory(prev => prev.map(chat => ready.includes(chat) ? { ...chat, dirty: false } : chat));
-    }, 500);
-    return () => clearTimeout(chatSaveTimeoutRef.current);
-  }, [chatHistory, currentUser, syncChatToDatabase]);
+    for (const chat of chatHistory) {
+      if (!chat.dirty) continue;
+      const last = chat.messages.at(-1);
+      const revision = last?.isStreaming ? last.id : chat.messages;
+      if (saved.current.get(chat.id) === revision) continue;
+      saved.current.set(chat.id, revision);
+      saveChat(chat).catch(() => setStorageError(true));
+    }
+  }, [chatHistory]);
 
   const activeChat = chatHistory.find(c => c.id === activeChatId);
   const currentMessages = activeChat?.messages;
@@ -120,7 +77,7 @@ function App() {
     const aiMsg = { id: aiMsgId, role: 'assistant', content: '', timestamp: new Date(), isStreaming: true };
 
     if (!targetChatId) {
-      targetChatId = `chat-${Date.now()}`;
+      targetChatId = crypto.randomUUID();
       const firstLine = text.split('\n')[0];
       const title = firstLine.length > 25 ? firstLine.slice(0, 24) + '...' : firstLine;
       const newChat = {
@@ -136,7 +93,7 @@ function App() {
       setChatHistory(prev =>
         prev.map(chat =>
           chat.id === targetChatId
-            ? { ...chat, dirty: true, messages: [...chat.messages, userMsg, aiMsg] }
+            ? { ...chat, timestamp: new Date(), dirty: true, messages: [...chat.messages, userMsg, aiMsg] }
             : chat
         )
       );
@@ -158,11 +115,10 @@ function App() {
         .slice(-20).map(({ role, content }) => ({ role, content }));
       const response = await fetch(API_BASE_URL + '/api/chat/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + currentUser.token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text, model: selectedModel, history, attachments }),
         signal: controller.signal
       });
-      if (response.status === 401) return handleLogout();
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || (response.status === 413 ? 'Attachment too large.' : 'Chat unavailable. Try again later.'));
@@ -198,7 +154,7 @@ function App() {
         setIsLoading(false);
       }
     }
-  }, [isLoading, activeChatId, currentMessages, selectedModel, currentUser, handleLogout]);
+  }, [isLoading, activeChatId, currentMessages, selectedModel]);
 
   const stopGenerating = useCallback(() => {
     if (abortControllerRef.current) {
@@ -250,7 +206,8 @@ function App() {
     if (isLoading) stopGenerating();
     setActiveChatId(null);
     setEditingText('');
-    showToast('Ready for a new conversation');
+    setNewChatId(id => id + 1);
+    showToast('New conversation started');
     if (window.innerWidth <= 900) {
       setSidebarOpen(false);
     }
@@ -271,18 +228,12 @@ function App() {
       if (isLoading) stopGenerating();
       setActiveChatId(null);
     }
-    if (currentUser?.token) {
-      fetch(`${API_BASE_URL}/api/chats/${chatId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${currentUser.token}` }
-      }).catch((error) => console.error('Failed to delete conversation:', error));
-    }
-    showToast('Conversation deleted');
-  }, [activeChatId, currentUser, showToast]);
-
-  const conversationTitle = activeChat ? activeChat.title : 'New Conversation';
-
-  if (!currentUser) return <AuthPage onLogin={handleLogin} />;
+    saved.current.delete(chatId);
+    removeChat(chatId).then(() => showToast('Conversation deleted')).catch(() => {
+      setStorageError(true);
+      showToast('Could not delete from this browser');
+    });
+  }, [activeChatId, isLoading, stopGenerating, showToast]);
 
   return (
     <div className="app">
@@ -295,8 +246,7 @@ function App() {
         onSelectChat={selectChat}
         onDeleteChat={deleteChat}
         showToast={showToast}
-        currentUser={currentUser}
-        onLogout={handleLogout}
+        storageError={storageError}
       />
 
 
@@ -313,33 +263,30 @@ function App() {
               </svg>
             </button>
 
-            <select className="model-selector-pill" aria-label="Groq mode" value={selectedModel}
-              onChange={event => {
-                setSelectedModel(event.target.value);
-                localStorage.setItem('neura_mode', event.target.value);
-              }}>
-              <option value="easy">Easy · GPT-OSS 20B</option>
-              <option value="moderate">Moderate · Qwen 3.8 27B</option>
-              <option value="deep">Deep Thinking · GPT-OSS 120B</option>
-            </select>
-
-            <div className="conversation-title-badge">
-              <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>/</span>
-              <span className="conversation-title">{conversationTitle}</span>
-            </div>
+            <ModelPicker value={selectedModel} onChange={model => {
+              setSelectedModel(model);
+              try { localStorage.setItem('neura_mode', model); } catch { setStorageError(true); }
+            }} />
           </div>
-
+          {activeChat && <span className="chat-heading">{activeChat.title}</span>}
+          <button className="start-conversation" onClick={handleNewChat} title="New Conversation" aria-label="New Conversation">
+            <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M17 4l3 3M9 15l1-4 9-9 3 3-9 9z"/>
+            </svg>
+            <span>New Conversation</span>
+          </button>
         </header>
 
+        {storageError && <div role="alert">Browser storage unavailable. Chat changes may not be saved.</div>}
         <ChatWindow
           messages={currentMessages || []}
           isLoading={isLoading}
           onEditUserMessage={handleEditUserMessage}
           showToast={showToast}
-          userName={currentUser?.name}
         />
 
-        <InputBar key={activeChatId || "new"}
+        <InputBar key={activeChatId || `new-${newChatId}`}
+          autoFocus={!activeChatId && newChatId > 0}
           mode={selectedModel}
           onSend={sendMessage}
           isLoading={isLoading}

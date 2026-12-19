@@ -239,7 +239,7 @@
 }
 
 .chat-delete-btn {
-  display: none;
+  display: flex;
   background: transparent;
   border: none;
   color: var(--text-muted);
@@ -247,10 +247,6 @@
   padding: 4px;
   border-radius: 6px;
   transition: var(--transition-smooth);
-}
-
-.chat-list-item:hover .chat-delete-btn {
-  display: flex;
   align-items: center;
   justify-content: center;
 }
@@ -435,3 +431,6 @@
 .account-menu-item.signout { color: #fca5a5; }
 .account-detail { display: grid; gap: 7px; padding: 10px 12px; color: var(--text-secondary); font-size: 12px; }
 .account-detail strong { color: var(--text-primary); font-size: 14px; }
+
+.guest-note { display: grid; gap: 5px; color: #52617a; font-size: 12px; line-height: 1.5; }
+.guest-note strong { color: #334155; font-size: 13px; }

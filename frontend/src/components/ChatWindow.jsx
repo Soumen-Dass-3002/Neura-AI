@@ -4,7 +4,7 @@ import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
 import './ChatWindow.css';
 
-function ChatWindow({ messages, isLoading, onEditUserMessage, showToast, userName }) {
+function ChatWindow({ messages, isLoading, onEditUserMessage, showToast }) {
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -74,7 +74,7 @@ function ChatWindow({ messages, isLoading, onEditUserMessage, showToast, userNam
         {messages.length === 0 ? (
           <div className="welcome-container">
             <NeuraLogo width={200} />
-            <p className="welcome-greeting">Hi, {userName || 'there'}</p>
+            <p className="welcome-greeting">Guest chat</p>
             <h1 className="welcome-heading"><span>How can I help you today?</span></h1>
             <p className="welcome-subheading">
               Ask anything, write code, or explore a new idea.

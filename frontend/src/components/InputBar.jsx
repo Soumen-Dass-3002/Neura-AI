@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import './InputBar.css';
 
-function InputBar({ mode, onSend, isLoading, onStopGenerating, initialText = '', showToast }) {
+function InputBar({ autoFocus, mode, onSend, isLoading, onStopGenerating, initialText = '', showToast }) {
   const [text, setText] = useState(initialText);
   const [attachedFile, setAttachedFile] = useState(null);
   const [isReadingFile, setIsReadingFile] = useState(false);
@@ -97,7 +97,7 @@ function InputBar({ mode, onSend, isLoading, onStopGenerating, initialText = '',
       const userText = text.trim();
 
       if (!userText && !attachedFile) return;
-      if (attachedFile?.data && mode !== 'moderate') return showToast('Choose Moderate for images');
+      if (attachedFile?.data && mode !== 'moderate') return showToast('Choose Qwen 3.8 27B for images');
 
       // Build the raw message string sent to the AI (not shown in UI)
       let aiMessage = userText;
@@ -182,6 +182,7 @@ function InputBar({ mode, onSend, isLoading, onStopGenerating, initialText = '',
 
         <textarea
           ref={textareaRef}
+          autoFocus={autoFocus}
           className="composer-textarea"
           placeholder={isReadingFile ? 'Reading file...' : 'Message Neura AI... (Enter to send, Shift+Enter for newline)'}
           value={text}

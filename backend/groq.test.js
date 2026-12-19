@@ -1,18 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const jwt = require('jsonwebtoken');
+const guestLimit = require('./middleware/guestLimit');
 const auth = require('./middleware/auth');
 const { chat } = require('./groq');
 
-test('authenticated Groq chat', async t => {
+test('guest Groq chat', async t => {
   process.env.GROQ_API_KEY = 'test-key';
-  process.env.JWT_SECRET = 'test-only';
-  const authorization = 'Bearer ' + jwt.sign({ userId: 'test' }, process.env.JWT_SECRET);
-  const post = async (model, stream = false, authorized = true) => {
+  const limit = guestLimit();
+  const post = async (model, stream = false) => {
     const req = {
       path: stream ? '/api/chat/stream' : '/api/chat',
-      headers: authorized ? { authorization } : {},
+      ip: model, headers: {},
       body: { model, message: 'next', history: [
         { role: 'user', content: 'first' }, { role: 'assistant', content: 'previous' }
       ], attachments: model === 'moderate' ? [{ mimeType: 'image/png', data: 'YQ==' }] : [] }
@@ -26,7 +25,7 @@ test('authenticated Groq chat', async t => {
       end() {}
     });
     let allowed = false;
-    await auth(req, res, () => { allowed = true; });
+    limit(req, res, () => { allowed = true; });
     if (allowed) await chat(req, res);
     return new Response(output, { status });
   };
@@ -42,7 +41,9 @@ test('authenticated Groq chat', async t => {
       controller.close();
     }}));
   });
-  assert.equal((await post('easy', true, false)).status, 401);
+  let status;
+  await auth({ headers: {} }, { status(code) { status = code; return this; }, json() {} }, () => assert.fail('Private history exposed'));
+  assert.equal(status, 401);
   assert.equal((await post('unknown')).status, 400);
   assert.equal(calls.length, 0);
   for (const [mode, id, thinking] of [
@@ -68,4 +69,18 @@ test('authenticated Groq chat', async t => {
   assert.equal(upstream.mock.callCount(), 5);
   delete process.env.GROQ_API_KEY;
   assert.equal((await post('easy')).status, 503);
+});
+
+test('guest quota is shared by chat endpoints and bounded globally', () => {
+  const limit = guestLimit();
+  function send(ip) {
+    let status;
+    const res = { set() {}, status(code) { status = code; return this; }, json() {} };
+    limit({ ip }, res, () => { status = 200; });
+    return status;
+  }
+  for (let i = 0; i < 5; i++) assert.equal(send('a'), 200);
+  assert.equal(send('a'), 429);
+  for (let i = 0; i < 5; i++) assert.equal(send('b'), 200);
+  assert.equal(send('c'), 429);
 });

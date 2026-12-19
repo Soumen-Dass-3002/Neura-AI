@@ -10,7 +10,7 @@ function failure(status, message) {
 
 function buildRequest({ model = 'easy', message, history = [], attachments = [] }) {
   if (typeof model !== 'string' || !Object.hasOwn(modes, model))
-    throw failure(400, 'Choose Easy, Moderate or Deep Thinking.');
+    throw failure(400, 'Choose a model from the menu.');
   if (typeof message !== 'string' || !message.trim() || !Array.isArray(history) ||
       !Array.isArray(attachments) || attachments.length > 1)
     throw failure(400, 'Send a message with at most one attachment.');
@@ -27,7 +27,7 @@ function buildRequest({ model = 'easy', message, history = [], attachments = [] 
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file?.mimeType) ||
         typeof file.data !== 'string' || !/^[a-zA-Z0-9+/]+={0,2}$/.test(file.data))
       throw failure(400, 'Attach a PNG, JPEG or WebP image.');
-    if (model !== 'moderate') throw failure(400, 'Select Moderate for images.');
+    if (model !== 'moderate') throw failure(400, 'Select Qwen 3.8 27B for images.');
     content = [
       { type: 'text', text: message },
       { type: 'image_url', image_url: { url: 'data:' + file.mimeType + ';base64,' + file.data } }

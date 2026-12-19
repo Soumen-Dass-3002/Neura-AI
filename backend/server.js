@@ -17,7 +17,10 @@ if (!process.env.JWT_SECRET) {
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+if (process.env.RENDER) app.set('trust proxy', 1);
+const limitChat = require('./middleware/guestLimit')();
 app.use(cors());
+app.post(['/api/chat', '/api/chat/stream'], limitChat);
 // Inline media is sent as base64; the normal Express default is too small for it.
 app.use(express.json({ limit: '15mb' }));
 
@@ -207,9 +210,9 @@ app.get('/api/model-health', (req, res) => {
   const configured = Boolean(process.env.GROQ_API_KEY);
   res.status(configured ? 200 : 503).json({ configured, modes });
 });
-app.post('/api/chat', authMiddleware, chat);
-app.post('/api/chat/stream', authMiddleware, chat);
+app.post('/api/chat', chat);
+app.post('/api/chat/stream', chat);
 
-app.listen(PORT, () => {
+app.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`Neura AI Server running on http://localhost:${PORT}`);
 });
