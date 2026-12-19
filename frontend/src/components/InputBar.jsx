@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import './InputBar.css';
 
-function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showToast }) {
+function InputBar({ mode, onSend, isLoading, onStopGenerating, initialText = '', showToast }) {
   const [text, setText] = useState(initialText);
   const [attachedFile, setAttachedFile] = useState(null);
-  const [isExtractingPDF, setIsExtractingPDF] = useState(false);
+  const [isReadingFile, setIsReadingFile] = useState(false);
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
 
@@ -21,35 +21,6 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
       textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 180) + 'px';
     }
   }, [text]);
-
-  // Load PDF.js dynamically and extract readable text from PDF pages
-  const extractTextFromPDF = async (file) => {
-    if (!window.pdfjsLib) {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-        script.onload = () => {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-          resolve();
-        };
-        script.onerror = reject;
-        document.head.appendChild(script);
-      });
-    }
-
-    const arrayBuffer = await file.arrayBuffer();
-    const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-    let fullText = '';
-
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const textContent = await page.getTextContent();
-      const pageStrings = textContent.items.map(item => item.str);
-      fullText += `[Page ${i}]\n` + pageStrings.join(' ') + '\n\n';
-    }
-
-    return fullText.trim();
-  };
 
   const readMediaFile = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -72,52 +43,32 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
       return;
     }
 
-    const isPDF = file.name.endsWith('.pdf') || file.type === 'application/pdf';
-
-    if (isPDF) {
-      setIsExtractingPDF(true);
-      showToast('Parsing PDF text...');
+    if (file.type.startsWith('image/')) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return showToast('Choose JPEG, PNG or WebP');
       try {
-        const extractedText = await extractTextFromPDF(file);
-        setAttachedFile({
-          name: file.name,
-          size: (file.size / 1024).toFixed(1) + ' KB',
-          type: 'pdf',
-          content: extractedText || 'No readable text found in PDF.'
-        });
-        showToast(`PDF ready: ${file.name}`);
-      } catch (err) {
-        console.error('PDF parsing failed:', err);
-        showToast('Failed to parse PDF. Try a different file.');
-      }
-      setIsExtractingPDF(false);
-      return;
-    }
-
-    const isMedia = file.type.startsWith('image/') || file.type.startsWith('audio/') || file.type.startsWith('video/');
-    if (isMedia) {
-      try {
-        setIsExtractingPDF(true);
+        setIsReadingFile(true);
         const data = await readMediaFile(file);
         setAttachedFile({
           name: file.name,
           size: (file.size / 1024).toFixed(1) + ' KB',
-          type: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : 'video',
+          type: 'image',
           mimeType: file.type,
           data,
-          previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null
+          previewUrl: URL.createObjectURL(file)
         });
         showToast(`Attached: ${file.name}`);
       } catch (err) {
         console.error('Media attachment failed:', err);
         showToast('Failed to read this media file.');
       } finally {
-        setIsExtractingPDF(false);
+        setIsReadingFile(false);
       }
       return;
     }
 
-    // Handle Text / Code / Docs files
+    if (!/\.(txt|md|json|js|jsx|ts|tsx|py|html|css|csv)$/i.test(file.name)) {
+      return showToast('Choose an image or text file');
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       setAttachedFile({
@@ -146,6 +97,7 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
       const userText = text.trim();
 
       if (!userText && !attachedFile) return;
+      if (attachedFile?.data && mode !== 'moderate') return showToast('Choose Moderate for images');
 
       // Build the raw message string sent to the AI (not shown in UI)
       let aiMessage = userText;
@@ -157,7 +109,7 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
         aiMessage = `${userText}\n\n📁 [Document: ${attachedFile.name}]\n\`\`\`\n${fileContentStr}\n\`\`\``.trim();
       }
 
-      if (attachedFile && ['image', 'audio', 'video'].includes(attachedFile.type)) {
+      if (attachedFile?.data) {
         aiMessage = userText || `Please analyze the attached ${attachedFile.type}.`;
       }
 
@@ -176,13 +128,13 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isReadingFile && !isLoading) {
       e.preventDefault();
       handleAction();
     }
   };
 
-  const canSubmit = (text.trim().length > 0 || attachedFile !== null) && !isLoading && !isExtractingPDF;
+  const canSubmit = (text.trim().length > 0 || attachedFile !== null) && !isLoading && !isReadingFile;
 
   return (
     <div className="composer-container">
@@ -192,7 +144,7 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
           ref={fileInputRef}
           style={{ display: 'none' }}
           onChange={handleFileSelect}
-          accept="image/*,audio/*,video/*,.pdf,.txt,.md,.json,.js,.jsx,.ts,.tsx,.py,.html,.css,.csv"
+          accept="image/jpeg,image/png,image/webp,.txt,.md,.json,.js,.jsx,.ts,.tsx,.py,.html,.css,.csv"
         />
 
         {attachedFile && (
@@ -231,35 +183,20 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
         <textarea
           ref={textareaRef}
           className="composer-textarea"
-          placeholder={isExtractingPDF ? 'Parsing PDF contents...' : 'Message Neura AI... (Enter to send, Shift+Enter for newline)'}
+          placeholder={isReadingFile ? 'Reading file...' : 'Message Neura AI... (Enter to send, Shift+Enter for newline)'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
-          disabled={isLoading || isExtractingPDF}
+          disabled={isLoading || isReadingFile}
         />
 
         <div className="composer-bottom-bar">
           <div className="composer-tools-left">
-            <button
-              className="composer-tool-btn"
-              title="Attach media, PDF, or document"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isLoading || isExtractingPDF}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
-              </svg>
-            </button>
-
-            <button
-              className="composer-tool-btn"
-              title="Voice Input"
-              onClick={() => showToast('Voice transcription active... (Listening)')}
-              disabled={isLoading || isExtractingPDF}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+            <button className="composer-tool-btn" title="Attach file" aria-label="Attach file"
+              onClick={() => fileInputRef.current.click()} disabled={isLoading || isReadingFile}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M12 4v16M4 12h16"/>
               </svg>
             </button>
           </div>
@@ -292,7 +229,7 @@ function InputBar({ onSend, isLoading, onStopGenerating, initialText = '', showT
       </div>
 
       <div className="composer-disclaimer">
-        Neura AI can make mistakes. Verify important information.
+        Messages and files go to Groq. Avoid sharing sensitive data.
       </div>
     </div>
   );

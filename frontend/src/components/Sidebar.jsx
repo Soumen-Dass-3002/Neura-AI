@@ -1,3 +1,4 @@
+import NeuraLogo from './NeuraLogo';
 import React, { useState } from 'react';
 import './Sidebar.css';
 
@@ -20,11 +21,7 @@ function Sidebar({ isOpen, onToggle, chatHistory, activeChat, onNewChat, onSelec
       <aside className={`sidebar ${isOpen ? 'open' : 'closed'}`}>
         <div className="sidebar-header">
           <a href="#welcome" className="brand-logo-wrap" onClick={(e) => { e.preventDefault(); onNewChat(); }}>
-            <img src="/neura-mark.png" alt="Neura AI" className="brand-logo-img" />
-            <div className="brand-title">
-              Neura AI
-              <span className="brand-badge">PRO</span>
-            </div>
+            <NeuraLogo width={138} />
           </a>
           <button className="icon-btn close-sidebar-btn" onClick={onToggle} title="Close sidebar">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -101,9 +98,8 @@ function Sidebar({ isOpen, onToggle, chatHistory, activeChat, onNewChat, onSelec
               <div className="user-plan">{currentUser.email || 'Account'}</div>
             </div>
             {accountMenuOpen && <div className="account-popup-menu" onClick={e => e.stopPropagation()}>
-              {panel === 'account' ? <div className="account-detail"><strong>Account</strong><span>{currentUser.name}</span><span>{currentUser.email}</span></div> : panel === 'settings' ? <div className="account-detail"><strong>Settings</strong><span>Streaming responses are on.</span><span>Attachments up to 10 MB.</span></div> : <>
+              {panel === 'account' ? <div className="account-detail"><strong>Account</strong><span>{currentUser.name}</span><span>{currentUser.email}</span></div> : <>
                 <button className="account-menu-item" onClick={() => setPanel('account')}>Account</button>
-                <button className="account-menu-item" onClick={() => setPanel('settings')}>Settings</button>
                 <button className="account-menu-item signout" onClick={onLogout}>Sign out</button>
               </>}
               {panel && <button className="account-menu-item" onClick={() => setPanel(null)}>Back</button>}

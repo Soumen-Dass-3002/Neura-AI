@@ -1,14 +1,14 @@
 {
   "name": "ai-chatbot-backend",
   "version": "1.0.0",
-  "description": "AI Chatbot Backend with Gemini API",
+  "description": "Neura AI Groq backend",
   "main": "server.js",
   "scripts": {
+    "test": "node --test groq.test.js",
     "start": "node server.js",
     "dev": "node --watch server.js"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.21.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

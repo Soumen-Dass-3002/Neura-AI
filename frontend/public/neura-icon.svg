@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="125 364 296 296" fill="#606be4">
+  <title>Neura AI</title>
+  <g fill="none" stroke-width="16" stroke-linejoin="round">
+    <path stroke="#d6c7f4" d="M150 463 195 560M220 407 325 472"/>
+    <path stroke="#9deff8" d="M313 407 325 472M301 547 263 582"/>
+    <g stroke="#606be4">
+      <path d="M195 560C140 553 127 493 160 450Q208 390 301 405C361 415 402 459 396 519Q391 559 353 578L359 629 307 592Q257 592 240 554Z"/>
+      <path d="M150 463 226 495 220 407M195 560 226 495 313 407M226 495 325 472 396 518 301 547 226 495M301 547 325 472"/>
+    </g>
+  </g>
+  <circle cx="150" cy="463" r="19"/>
+  <circle cx="195" cy="560" r="20"/>
+  <circle cx="313" cy="407" r="20"/>
+  <circle cx="396" cy="518" r="20"/>
+  <g stroke="#606be4" stroke-width="11" fill="#d8c8f7">
+    <circle cx="220" cy="407" r="15"/>
+    <circle cx="226" cy="495" r="15"/>
+    <circle cx="325" cy="472" r="15" fill="#9deff8"/>
+    <circle cx="301" cy="547" r="15" fill="#9deff8"/>
+  </g>
+</svg>

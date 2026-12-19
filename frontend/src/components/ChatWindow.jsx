@@ -1,3 +1,4 @@
+import NeuraLogo from './NeuraLogo';
 import React, { useEffect, useRef } from 'react';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
@@ -72,6 +73,7 @@ function ChatWindow({ messages, isLoading, onEditUserMessage, showToast, userNam
       <div className="content-center-column">
         {messages.length === 0 ? (
           <div className="welcome-container">
+            <NeuraLogo width={200} />
             <p className="welcome-greeting">Hi, {userName || 'there'}</p>
             <h1 className="welcome-heading"><span>How can I help you today?</span></h1>
             <p className="welcome-subheading">

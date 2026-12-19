@@ -15,8 +15,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(STORAGE_KEY_SIDEBAR) === 'true');
   const [isLoading, setIsLoading] = useState(false);
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('Neura Intelligence');
+  const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem('neura_mode') || 'easy');
   const [toastText, setToastText] = useState('');
   const [toastShow, setToastShow] = useState(false);
   const [editingText, setEditingText] = useState('');
@@ -45,6 +44,7 @@ function App() {
       headers: { Authorization: `Bearer ${currentUser.token}` }
     })
       .then(async (response) => {
+        if (cancelled) return null;
         if (response.status === 401) {
           handleLogout();
           return null;
@@ -54,12 +54,12 @@ function App() {
       })
       .then((chats) => {
         if (cancelled || !Array.isArray(chats)) return;
-        setChatHistory(chats.map((chat) => ({
+        setChatHistory(prev => [...prev, ...chats.filter(chat => !prev.some(c => c.id === chat.chatId)).map((chat) => ({
           id: chat.chatId,
           title: chat.title,
           messages: chat.messages || [],
           timestamp: chat.updatedAt || chat.createdAt
-        })));
+        }))]);
       })
       .catch((error) => console.error('Failed to restore conversations:', error));
 
@@ -84,8 +84,10 @@ function App() {
         Authorization: `Bearer ${currentUser.token}`
       },
       body: JSON.stringify({ chatId: chat.id, title: chat.title, messages: chat.messages })
-    }).catch((error) => console.error('Failed to save conversation:', error));
-  }, [currentUser]);
+    }).then(response => {
+      if (!response.ok) showToast('Conversation could not be saved');
+    }).catch(() => showToast('Conversation could not be saved'));
+  }, [currentUser, showToast]);
 
   // Debounce saves while an answer streams; this preserves chats on refresh
   // without sending a database update for every streamed word.
@@ -93,13 +95,16 @@ function App() {
     if (!currentUser?.token || chatHistory.length === 0) return;
     clearTimeout(chatSaveTimeoutRef.current);
     chatSaveTimeoutRef.current = setTimeout(() => {
-      chatHistory.forEach(syncChatToDatabase);
+      const ready = chatHistory.filter(chat => chat.dirty && !chat.messages.some(m => m.isStreaming));
+      if (!ready.length) return;
+      ready.forEach(syncChatToDatabase);
+      setChatHistory(prev => prev.map(chat => ready.includes(chat) ? { ...chat, dirty: false } : chat));
     }, 500);
     return () => clearTimeout(chatSaveTimeoutRef.current);
   }, [chatHistory, currentUser, syncChatToDatabase]);
 
   const activeChat = chatHistory.find(c => c.id === activeChatId);
-  const currentMessages = activeChat ? activeChat.messages : [];
+  const currentMessages = activeChat?.messages;
 
   const sendMessage = useCallback(async (text, fileMeta = null, displayText = null, attachments = []) => {
     if ((!text.trim() && attachments.length === 0) || isLoading) return;
@@ -124,6 +129,7 @@ function App() {
       const newChat = {
         id: targetChatId,
         title,
+        dirty: true,
         messages: [userMsg, aiMsg],
         timestamp: new Date()
       };
@@ -133,7 +139,7 @@ function App() {
       setChatHistory(prev =>
         prev.map(chat =>
           chat.id === targetChatId
-            ? { ...chat, messages: [...chat.messages, userMsg, aiMsg] }
+            ? { ...chat, dirty: true, messages: [...chat.messages, userMsg, aiMsg] }
             : chat
         )
       );
@@ -141,130 +147,61 @@ function App() {
 
     setIsLoading(true);
     setEditingText('');
-    abortControllerRef.current = new AbortController();
-
-    let streamSuccess = false;
-
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const update = patch => setChatHistory(prev => prev.map(chat =>
+      chat.id !== targetChatId ? chat : {
+        ...chat, dirty: true,
+        messages: chat.messages.map(msg => msg.id === aiMsgId ? { ...msg, ...patch } : msg)
+      }
+    ));
+    let content = '';
     try {
-      // 1. Try Streaming SSE Endpoint
-      const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
+      const history = (currentMessages || []).filter(m => m.content && !m.failed)
+        .slice(-20).map(({ role, content }) => ({ role, content }));
+      const response = await fetch(API_BASE_URL + '/api/chat/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, sessionId: targetChatId, attachments }),
-        signal: abortControllerRef.current.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + currentUser.token },
+        body: JSON.stringify({ message: text, model: selectedModel, history, attachments }),
+        signal: controller.signal
       });
-
-      if (response.ok && response.body) {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let fullContent = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
-
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const data = JSON.parse(line.slice(6));
-                if (data.chunk) {
-                  fullContent += data.chunk;
-                  streamSuccess = true;
-                  setChatHistory(prev =>
-                    prev.map(chat =>
-                      chat.id === targetChatId
-                        ? {
-                            ...chat,
-                            messages: chat.messages.map(msg =>
-                              msg.id === aiMsgId ? { ...msg, content: fullContent } : msg
-                            )
-                          }
-                        : chat
-                    )
-                  );
-                }
-                if (data.done) {
-                  setChatHistory(prev =>
-                    prev.map(chat =>
-                      chat.id === targetChatId
-                        ? {
-                            ...chat,
-                            messages: chat.messages.map(msg =>
-                              msg.id === aiMsgId ? { ...msg, isStreaming: false } : msg
-                            )
-                          }
-                        : chat
-                    )
-                  );
-                }
-              } catch (e) {
-                // Ignore chunk parse error
-              }
-            }
+      if (response.status === 401) return handleLogout();
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || (response.status === 413 ? 'Attachment too large.' : 'Chat unavailable. Try again later.'));
+      }
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('The connection closed before the answer finished.');
+        const lines = (buffer + value).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const data = JSON.parse(line.slice(5));
+          if (data.error) throw new Error(data.error);
+          if (data.chunk) {
+            content += data.chunk;
+            update({ content });
+          }
+          if (data.done) {
+            update({ isStreaming: false });
+            return;
           }
         }
       }
     } catch (error) {
-      if (error.name === 'AbortError') {
+      if (!controller.signal.aborted) {
+        update({ content: [content, error.message].filter(Boolean).join('\n\n'), failed: true, isStreaming: false });
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
         setIsLoading(false);
-        return;
-      }
-      console.warn('Streaming failed, trying REST fallback...', error);
-    }
-
-    // 2. Fallback REST Endpoint if streaming didn't produce content
-    if (!streamSuccess) {
-      try {
-        const restRes = await fetch(`${API_BASE_URL}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text, sessionId: targetChatId, attachments }),
-          signal: abortControllerRef.current.signal,
-        });
-
-        const data = await restRes.json();
-        if (data.reply) {
-          setChatHistory(prev =>
-            prev.map(chat =>
-              chat.id === targetChatId
-                ? {
-                    ...chat,
-                    messages: chat.messages.map(msg =>
-                      msg.id === aiMsgId ? { ...msg, content: data.reply, isStreaming: false } : msg
-                    )
-                  }
-                : chat
-            )
-          );
-        } else {
-          throw new Error('No reply from server');
-        }
-      } catch (fallbackError) {
-        if (fallbackError.name !== 'AbortError') {
-          console.error('Fallback Error:', fallbackError);
-          setChatHistory(prev =>
-            prev.map(chat =>
-              chat.id === targetChatId
-                ? {
-                    ...chat,
-                    messages: chat.messages.map(msg =>
-                      msg.id === aiMsgId
-                        ? { ...msg, content: 'Unable to connect to AI server. Please refresh the page.', isStreaming: false }
-                        : msg
-                    )
-                  }
-                : chat
-            )
-          );
-        }
       }
     }
-
-    setIsLoading(false);
-  }, [isLoading, activeChatId]);
+  }, [isLoading, activeChatId, currentMessages, selectedModel, currentUser, handleLogout]);
 
   const stopGenerating = useCallback(() => {
     if (abortControllerRef.current) {
@@ -289,6 +226,7 @@ function App() {
   }, [activeChatId, showToast]);
 
   const handleEditUserMessage = useCallback((content, msgId) => {
+    if (isLoading) return showToast('Stop generation before editing');
     // Strip file attachment headers if present for clean text editing
     const cleanText = content.split('\n\n📁 [Document:')[0].trim();
     setEditingText(cleanText);
@@ -309,28 +247,31 @@ function App() {
       );
     }
     showToast('Editing message...');
-  }, [activeChatId, showToast]);
+  }, [activeChatId, showToast, isLoading]);
 
   const handleNewChat = useCallback(() => {
+    if (isLoading) stopGenerating();
     setActiveChatId(null);
     setEditingText('');
     showToast('Ready for a new conversation');
     if (window.innerWidth <= 900) {
       setSidebarOpen(false);
     }
-  }, [showToast]);
+  }, [showToast, isLoading, stopGenerating]);
 
   const selectChat = useCallback((chatId) => {
+    if (isLoading) stopGenerating();
     setActiveChatId(chatId);
     setEditingText('');
     if (window.innerWidth <= 900) {
       setSidebarOpen(false);
     }
-  }, []);
+  }, [isLoading, stopGenerating]);
 
   const deleteChat = useCallback((chatId) => {
     setChatHistory(prev => prev.filter(c => c.id !== chatId));
     if (activeChatId === chatId) {
+      if (isLoading) stopGenerating();
       setActiveChatId(null);
     }
     if (currentUser?.token) {
@@ -342,34 +283,12 @@ function App() {
     showToast('Conversation deleted');
   }, [activeChatId, currentUser, showToast]);
 
-
-  const selectModel = useCallback((modelName) => {
-    setSelectedModel(modelName);
-    setModelDropdownOpen(false);
-    showToast(`Active model changed to: ${modelName}`);
-  }, [showToast]);
-
-  const copyConversationLink = useCallback(async () => {
-    const url = new URL(window.location.href);
-    url.search = '';
-    window.history.replaceState({}, '', url);
-
-    try {
-      await navigator.clipboard.writeText(url.toString());
-      showToast('Dashboard link copied');
-    } catch {
-      showToast('Could not copy the link. Please copy it from the address bar.');
-    }
-  }, [showToast]);
-
   const conversationTitle = activeChat ? activeChat.title : 'New Conversation';
 
   if (!currentUser) return <AuthPage onLogin={handleLogin} />;
 
   return (
     <div className="app">
-      <div className="ambient-glow"></div>
-
       <Sidebar
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen(!sidebarOpen)}
@@ -397,82 +316,15 @@ function App() {
               </svg>
             </button>
 
-            <div className="model-selector-pill" onClick={() => setModelDropdownOpen(!modelDropdownOpen)}>
-              <span className="model-dot"></span>
-              <span>{selectedModel}</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="m6 9 6 6 6-6"/>
-              </svg>
-
-              {modelDropdownOpen && (
-                <div className="model-dropdown-menu" onClick={(e) => e.stopPropagation()}>
-                  <div
-                    className={`model-opt-item ${selectedModel === 'Neura Intelligence' ? 'selected' : ''}`}
-                    onClick={() => selectModel('Neura Intelligence')}
-                  >
-                    <svg className="model-opt-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth="2">
-                      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
-                    </svg>
-                    <div>
-                      <div className="model-opt-name">Neura Intelligence</div>
-                      <div className="model-opt-desc">Default • Sub-second multi-modal reasoning</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-opt-item ${selectedModel === 'GPT-4o Vision' ? 'selected' : ''}`}
-                    onClick={() => selectModel('GPT-4o Vision')}
-                  >
-                    <svg className="model-opt-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2">
-                      <circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>
-                    </svg>
-                    <div>
-                      <div className="model-opt-name">GPT-4o Vision</div>
-                      <div className="model-opt-desc">Complex logic & long document synthesis</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-opt-item ${selectedModel === 'Gemini 1.5 Pro' ? 'selected' : ''}`}
-                    onClick={() => selectModel('Gemini 1.5 Pro')}
-                  >
-                    <svg className="model-opt-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" strokeWidth="2">
-                      <polygon points="12 2 2 7 12 12 22 7 12 2"/><polygon points="2 17 12 22 22 17 12 12 2 17"/><polygon points="2 12 12 17 22 12 12 7 2 12"/>
-                    </svg>
-                    <div>
-                      <div className="model-opt-name">Gemini 1.5 Pro</div>
-                      <div className="model-opt-desc">Extreme context & research synthesis</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-opt-item ${selectedModel === 'Claude 3.5 Sonnet' ? 'selected' : ''}`}
-                    onClick={() => selectModel('Claude 3.5 Sonnet')}
-                  >
-                    <svg className="model-opt-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth="2">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
-                    </svg>
-                    <div>
-                      <div className="model-opt-name">Claude 3.5 Sonnet</div>
-                      <div className="model-opt-desc">Coding excellence & natural nuances</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-opt-item ${selectedModel === 'Local Model (Llama 3)' ? 'selected' : ''}`}
-                    onClick={() => selectModel('Local Model (Llama 3)')}
-                  >
-                    <svg className="model-opt-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth="2">
-                      <rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>
-                    </svg>
-                    <div>
-                      <div className="model-opt-name">Local Model (Llama 3)</div>
-                      <div className="model-opt-desc">Zero telemetry • Air-gapped compliance</div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <select className="model-selector-pill" aria-label="Groq mode" value={selectedModel}
+              onChange={event => {
+                setSelectedModel(event.target.value);
+                localStorage.setItem('neura_mode', event.target.value);
+              }}>
+              <option value="easy">Easy · GPT-OSS 20B</option>
+              <option value="moderate">Moderate · Qwen 3.8 27B</option>
+              <option value="deep">Deep Thinking · GPT-OSS 120B</option>
+            </select>
 
             <div className="conversation-title-badge">
               <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>/</span>
@@ -480,37 +332,18 @@ function App() {
             </div>
           </div>
 
-          <div className="top-nav-right">
-            <button
-              className="action-pill-btn"
-              onClick={copyConversationLink}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>
-              </svg>
-              <span>Share</span>
-            </button>
-
-            <button
-              className="icon-btn"
-              onClick={() => showToast('Conversation export menu')}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>
-              </svg>
-            </button>
-          </div>
         </header>
 
         <ChatWindow
-          messages={currentMessages}
+          messages={currentMessages || []}
           isLoading={isLoading}
           onEditUserMessage={handleEditUserMessage}
           showToast={showToast}
           userName={currentUser?.name}
         />
 
-        <InputBar
+        <InputBar key={activeChatId || "new"}
+          mode={selectedModel}
           onSend={sendMessage}
           isLoading={isLoading}
           onStopGenerating={stopGenerating}

@@ -26,7 +26,7 @@ function MessageBubble({ message, showToast, onEditUserMessage }) {
     <div className={`message-row ${isUser ? 'user' : 'assistant'}`}>
       {!isUser && (
         <div className="ai-avatar">
-          <img src="/neura-mark.png" alt="Neura AI" className="ai-avatar-img" />
+          <img src="/neura-icon.svg" alt="Neura AI" className="ai-avatar-img" />
         </div>
       )}
 

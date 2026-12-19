@@ -1,38 +1,41 @@
 # Neura AI
 
-A beautiful, animated AI chatbot built with **React**, **Plain CSS**, and **Google Gemini 2.0 Flash**.
+React, Express and MongoDB with Groq streaming. Training files in model-service are independent of chat.
 
-![Dark Theme](https://img.shields.io/badge/theme-dark-black) ![React](https://img.shields.io/badge/React-18-blue) ![Gemini](https://img.shields.io/badge/AI-Gemini%202.0-purple)
+## Setup
 
-## Quick Start
+Use Node 20.20 or newer. In backend/.env set MONGODB_URI, a private random JWT_SECRET and GROQ_API_KEY.
+Use a [Groq key](https://console.groq.com/keys) from a free plan. Keep secrets on the backend.
+Check [account limits](https://console.groq.com/settings/limits) before use.
 
-### 1. Get your Gemini API Key (FREE)
-Go to [Google AI Studio](https://aistudio.google.com/apikey) and create a key.
+Start each service in a separate terminal from the project root.
 
-### 2. Start Backend
+### Start Backend
 ```bash
 cd backend
+npm ci
 npm run dev
 ```
 
-### 3. Start Frontend (new terminal)
+### Start Frontend (new terminal)
 ```bash
 cd frontend
+npm ci
 npm run dev
 ```
 
-## Features
--  Animated gradient background
--  Smooth message slide-in animations
--  AI typing indicator with bouncing dots
--  Glowing input bar
--  Real-time streaming responses (SSE)
--  Responsive sidebar with chat history
--  Beautiful dark glassmorphism theme
+Visit http://localhost:3000 and sign in. The backend defaults to port 5000.
+On Render set the same three secrets and deploy the backend alongside the Vercel frontend.
+The frontend uses the rewrite in frontend/vercel.json unless VITE_API_URL is set.
 
-## Tech Stack
-- **Frontend:** React 18, Vite, Plain CSS
-- **Backend:** Node.js, Express
-- **AI:** Google Gemini 2.0 Flash (free tier)
-- **Streaming:** Server-Sent Events (SSE)
+## Chat
 
+Easy uses GPT-OSS 20B (low), Moderate uses Qwen 3.8 27B (medium) and Deep Thinking uses GPT-OSS 120B (high).
+Use Moderate for JPEG, PNG or WebP images. All modes accept text and code files.
+Each request includes up to 20 previous text messages. Reattach files when their contents are needed again.
+Quota errors stop generation. There is no paid fallback.
+GET /api/model-health checks configuration only. Run `npm test` in backend for offline route tests.
+
+## Experimental local model
+
+The experimental checkpoints are separate from the Groq chat service. Evaluate their responses before using them for chat.

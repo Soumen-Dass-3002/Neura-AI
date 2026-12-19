@@ -1,3 +1,4 @@
+import NeuraLogo from './NeuraLogo';
 import React, { useState } from 'react';
 import './AuthPage.css';
 
@@ -36,8 +37,7 @@ export default function AuthPage({ onLogin }) {
 
   return <main className="auth-page">
     <section className="auth-card">
-      <div className="auth-mark">✦</div>
-      <p className="auth-eyebrow">NEURA AI</p>
+      <NeuraLogo width={186} />
       <h1>{mode === 'login' ? 'Welcome back.' : 'Create your space.'}</h1>
       <p className="auth-copy">A focused workspace for your next good idea.</p>
       <form onSubmit={submit} className="auth-form">

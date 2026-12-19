@@ -1,0 +1,8 @@
+.neura-logo {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 3.39%;
+}
+.neura-logo img { width: 38.54%; }
+.neura-logo svg { width: 58.07%; }

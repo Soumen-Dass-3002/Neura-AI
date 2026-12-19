@@ -4,6 +4,7 @@ const messageSchema = new mongoose.Schema({
   id: { type: String, required: true },
   role: { type: String, enum: ['user', 'assistant'], required: true },
   content: { type: String, default: '' },
+  failed: Boolean,
   fileMeta: {
     name: String,
     size: String,
